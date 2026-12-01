@@ -74,6 +74,7 @@ def parser():
     p.add_argument("--box", default=None)
     p.add_argument("--broken", action="store_true")
     p.add_argument("--still", action="store_true", help="draw the last frame, broken, and stop")
+    p.add_argument("--end-at", type=float, default=None, help="end the last frame at this time since the epoch")
     p.add_argument("--report", default="")
 
     p = cmd("type", scenes.cmd_type, "type lines centred")

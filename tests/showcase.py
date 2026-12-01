@@ -237,6 +237,70 @@ def main():
         check("after act 5's player, the cursor is hidden again",
               b"NEXT-ACT" in got and shown[-1:] == [b"\x1b[?25l"], repr(shown))
 
+        # The end of act 1's Braille pass: act 2's riser starts while the
+        # Braille video still plays, and the video halts ACT1_HALT before the
+        # riser ends on act 2's first letter, its frame held until then. A
+        # stand-in mpv logs when each sound starts and stops, and a stand-in
+        # fx logs each scene and plays the Braille pass to its --end-at.
+        halt = os.path.join(tmp, "stubs-halt")
+        os.mkdir(halt)
+        log = os.path.join(tmp, "halt.log")
+        with open(os.path.join(halt, "mpv"), "w") as f:
+            f.write('#!/bin/bash\nf=${!#}; f=${f##*/}\n'
+                    'trap \'echo "stop $f $EPOCHREALTIME" >>"$LOG"; exit 0\' TERM\n'
+                    'echo "start $f $EPOCHREALTIME" >>"$LOG"\nsleep 10 & wait\n')
+        os.chmod(os.path.join(halt, "mpv"), 0o755)
+        fx_stub = ('fx() { local a=("$@") end= pause= i; for ((i = 0; i < ${#a[@]}; i++)); do '
+                   'case ${a[i]} in --end-at) end=${a[i+1]} ;; --pause) pause=${a[i+1]} ;; esac; done; '
+                   'echo "fx $1 ${2##*/} end=$end pause=$pause $EPOCHREALTIME" >>"$LOG"; '
+                   'if [ -n "$end" ]; then sleep "$(awk -v e="$end" -v n="$EPOCHREALTIME" '
+                   '\'BEGIN { print (e > n ? e - n : 0) }\')"; else sleep 0.05; fi; '
+                   'echo "done $1 $EPOCHREALTIME" >>"$LOG"; }; '
+                   'clear_screen() { echo "clear $EPOCHREALTIME" >>"$LOG"; }; '
+                   'act1_cache() { echo outline; }; act1_dots_cache() { echo dots; }; ')
+        times = dict(ACT1_SECONDS="0.2", ACT1_DOTS_SECONDS="1.5", ACT2_PAUSE="0.8", ACT1_HALT="0.3",
+                     CUE_LATENCY="0.1", LOG=log, LC_ALL="C")
+
+        def halt_events(code):
+            open(log, "w").close()
+            p = shell(f"PATH={halt}:$PATH; audio=1; BAD_APPLE=video.mp4; {fx_stub}{code}; stop_bg", **times)
+            ev = [line.split() for line in open(log)]
+            return p, ev
+
+        def at(ev, *words):
+            return next((float(e[-1]) for e in ev if e[:len(words)] == list(words)), None)
+
+        def field(e, key):
+            return next((w.split("=", 1)[1] for w in e if w.startswith(key + "=")), None)
+        p, ev = halt_events("last=2; act_1; act_2")
+        dots = next((e for e in ev if e[:3] == ["fx", "play", "dots"]), [])
+        riser = at(ev, "start", "act2-better.ogg")
+        ended = at(ev[ev.index(dots):] if dots else [], "done", "play")
+        stopped = at(ev, "stop", "video.mp4")
+        big = next((e for e in ev if e[:2] == ["fx", "big"]), [])
+        order = [e[0] + ("-" + e[1] if e[0] in ("start", "stop", "fx", "done") else "") for e in ev]
+        # What runs between the halt and act 2's letters.
+        plays = [i for i, o in enumerate(order) if o == "fx-play"]
+        halted = order[order.index("done-play", plays[-1]):order.index("fx-big")] \
+            if len(plays) == 2 and "fx-big" in order else ["missing"]
+        check("act 1's Braille pass: act 2's riser starts while the video plays, which halts before the riser ends",
+              p.returncode == 0 and riser is not None and ended is not None and stopped is not None
+              and dots and field(dots, "end") and riser < ended - 0.3
+              and abs((ended - riser) - (0.8 - 0.3)) < 0.15 and stopped >= ended - 0.05,
+              f"{p.stderr}{order} riser {riser} halt {ended} soundtrack stop {stopped}")
+        check("act 1's halted Braille frame holds, uncleared, until act 2 draws its first letter in time with the riser",
+              big and "clear" not in halted and abs(float(field(big, "pause") or 9) - 0.3) < 0.15
+              and order.count("start-act2-better.ogg") == 1, f"{order} {big}")
+        p, ev = halt_events("last=1; act_1")
+        order = [e[0] + ("-" + e[1] if e[0] in ("start", "fx") else "") for e in ev]
+        check("act 1 alone plays no riser and clears after its Braille pass",
+              p.returncode == 0 and "start-act2-better.ogg" not in order and order[-1] == "clear", f"{p.stderr}{order}")
+        p, ev = halt_events("last=2; act_2")
+        big = next((e for e in ev if e[:2] == ["fx", "big"]), [])
+        check("act 2 alone starts its riser on black, its first letter after the whole pause",
+              p.returncode == 0 and [e[0] for e in ev[:2]] == ["clear", "start"] and big and field(big, "pause") == "0.8",
+              f"{p.stderr}{ev}")
+
         # With half a report buffered and stdin closed, the drain stops at
         # once; it used to spin for its second, writing read errors.
         start = time.monotonic()
@@ -311,6 +375,22 @@ def main():
     want = bsu + frame.encode() + esu + bsu + b"x" + esu
     check("out() writes each frame as one synchronized update, begun and ended once",
           p.returncode == 0 and p.stdout == want, repr(p.stdout[:40]) + " ... " + repr(p.stdout[-40:]) + p.stderr.decode())
+
+    # A cache of 2 s played with --end-at 1 s from now: it ends then,
+    # dropping the frames it starts too late for (act 1's Braille pass,
+    # timed to end where its soundtrack does).
+    with tempfile.TemporaryDirectory() as tmp:
+        cache = os.path.join(tmp, "dots.frames")
+        frames.write_frames(cache, {"fps": 24, "cols": 4, "rows": 1, "style": "dots"},
+                            [[f"{n:4d}"] for n in range(48)])
+        start = time.time()
+        p = subprocess.run([sys.executable, "-B", os.path.join(root, "fx.py"), "play", cache,
+                            "--end-at", str(start + 1.0)], capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+        took = time.time() - start
+        drawn = p.stdout.count(b"\x1b[?2026h")
+        check("a frame cache played with --end-at ends then, dropping the frames it is late for",
+              p.returncode == 0 and abs(took - 1.0) < 0.25 and 18 <= drawn <= 30 and b"  47" in p.stdout,
+              f"{took:.2f} s, {drawn} frames {p.stderr.decode()}")
     s = frames.caca_sgr("\x1b[0;37;5;47;107mX\x1b[0;36;5;40;100m.\x1b[0m")
     check("img2txt's blink is dropped and its colours folded to greys",
           s == "\x1b[0;37;47;107mX\x1b[0;37;40;100m.\x1b[0m", repr(s))
