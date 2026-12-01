@@ -64,6 +64,7 @@ cue() {
 : "${ACT1_DOTS_SECONDS:=$(cue act1-braille act3-aalib)}"  #   then a Braille pass, this long (0: none)
 : "${ACT1_DOTS_FPS:=24}"
 : "${ACT1_DOTS_ROWS:=52}"        #   this many rows tall, at most
+: "${ACT1_HALT:=0.5}"            #   with sound and act 2 next, act 2's riser starts under the Braille pass, which halts this long before the riser ends on act 2's first letter (fx big draws its letters in it)
 
 # Act 2's times fall on its music cue's beats (music/act2-better.js, 138
 # BPM, a sixteenth 0.1087 s, a bar 1.739 s): the "!" on bar 2, the plasma
@@ -268,7 +269,9 @@ dry_run() {
 		echo "  does:  ${ACT_WHAT[n]}"
 		echo "  uses:  $(tool_line "${ACT_NEEDS[n]}")"
 		case $n in
-		1) echo "  video: ${ACT1_START}s for ${ACT1_SECONDS}s, then ${ACT1_DOTS_SECONDS}s in Braille" ;;
+		1) echo "  video: ${ACT1_START}s for ${ACT1_SECONDS}s, then ${ACT1_DOTS_SECONDS}s in Braille"
+		   [ "$audio" != 1 ] || [ "$last" -lt 2 ] || [ "$ACT1_DOTS_SECONDS" = 0 ] ||
+			echo "  halt:  act 2's riser starts $(awk -v p="$ACT2_PAUSE" -v h="$ACT1_HALT" 'BEGIN { print p - h }')s before the Braille pass ends; the pass halts on its last frame, held ${ACT1_HALT}s until act 2's first letter" ;;
 		3) echo "  video: ${ACT3_START}s for ${ACT3_SECONDS}s" ;;
 		5) echo "  video: ${ACT5_START}s for ${ACT5_SECONDS}s, then ${ACT5_GLITCH}s glitched" ;;
 		7) echo "  video: from ${ACT7_START}s $( [ "$ACT7_SECONDS" = 0 ] && echo 'to the end' || echo "for ${ACT7_SECONDS}s, then the end card")"
@@ -425,8 +428,10 @@ clear_screen() { printf '%s[0m%s[2J%s[H' "$E" "$E" "$E"; }
 # The modes a player may leave on: mpv's video outputs turn on mouse
 # tracking (CSI ?1003 h) and turn it off only when they exit cleanly, so a
 # player that is killed leaves the terminal reporting every mouse movement.
-# Every report mode and encoding, focus events and bracketed paste go off.
-MODES_OFF="$E[?1000l$E[?1002l$E[?1003l$E[?1005l$E[?1006l$E[?1015l$E[?1004l$E[?2004l"
+# Every report mode and encoding, focus events and bracketed paste go off,
+# and so does a synchronized update (mode 2026) that a frame stopped part
+# way through left begun.
+MODES_OFF="$E[?1000l$E[?1002l$E[?1003l$E[?1005l$E[?1006l$E[?1015l$E[?1004l$E[?2004l$E[?2026l"
 
 bg_pids=()
 audio_pid=
@@ -522,11 +527,21 @@ music=$here/music
 # next is in time with it.
 cue_start() {
 	[ "$audio" = 1 ] || return 0
-	cue_stop
-	mpv --no-config --really-quiet --no-input-terminal --no-video \
-		"${audio_opts[@]}" "${@:2}" -- "$music/$1.ogg" </dev/null >/dev/null 2>&1 &
-	cue_pid=$!
+	cue_play 0 "$@"
 	sleep "$CUE_LATENCY"
+}
+
+# cue_play DELAY NAME [mpv option...]: as cue_start, but returns at once and
+# starts mpv DELAY seconds from now, so a cue can start under a scene that is
+# still playing. cue_stop before then stops it from starting.
+cue_play() {
+	cue_stop
+	(
+		[ "$1" = 0 ] || sleep "$1"
+		exec mpv --no-config --really-quiet --no-input-terminal --no-video \
+			"${audio_opts[@]}" "${@:3}" -- "$music/$2.ogg"
+	) </dev/null >/dev/null 2>&1 &
+	cue_pid=$!
 }
 
 cue_stop() {
@@ -741,18 +756,53 @@ act_1() {
 	fx play "$(act1_cache)"
 	if [ "$ACT1_DOTS_SECONDS" != 0 ]; then
 		clear_screen
-		fx play "$(act1_dots_cache)"
+		act1_dots
 	fi
 	audio_stop
-	clear_screen
+	[ -n "$act2_letter_at" ] || clear_screen
+}
+
+# Act 1's Braille pass. With sound and act 2 next, act 2's music cue starts
+# under the end of the pass: its riser plays while the Braille video still
+# runs, the video halts on its last frame ACT1_HALT before the riser ends on
+# act 2's first letter, and the halted frame holds until act 2 draws its
+# letters. The pass then ends where the soundtrack does (act3-aalib's cue),
+# dropping frames it is late for, and act2_letter_at is when the first
+# letter lands, as the time since the epoch.
+act2_letter_at=
+act1_dots() {
+	if [ "$audio" != 1 ] || [ "$last" -lt 2 ]; then
+		fx play "$(act1_dots_cache)"
+		return
+	fi
+	local now end launch
+	now=${EPOCHREALTIME/[!0-9]/.}
+	read -r end launch act2_letter_at < <(awk -v s="$audio_started" -v l="$CUE_LATENCY" \
+		-v a="$ACT1_SECONDS" -v b="$ACT1_DOTS_SECONDS" -v h="$ACT1_HALT" -v p="$ACT2_PAUSE" -v now="$now" 'BEGIN {
+		end = s + l + a + b
+		launch = end + h - p - l
+		if (launch < now) launch = now
+		printf "%.6f %.6f %.6f\n", end, launch - now, launch + l + p
+	}')
+	cue_play "$launch" act2-better
+	fx play "$(act1_dots_cache)" --end-at "$end"
 }
 
 # Act 2's pause runs in fx big, which counts it from its own start and draws
-# the letters during it, so they land on the cue's sixteenths.
+# the letters during it, so they land on the cue's sixteenths. After act 1's
+# Braille pass, the cue is already playing under its halted frame, and the
+# pause is what is left of the riser.
 act_2() {
-	clear_screen
-	cue_start act2-better
-	fx big "$ACT2_TEXT" --font "$BIG_FONT" --pause "$ACT2_PAUSE" --letter "$ACT2_LETTER" --hold "$ACT2_HOLD" \
+	local pause=$ACT2_PAUSE
+	if [ -n "$act2_letter_at" ]; then
+		pause=$(awk -v t="$act2_letter_at" -v now="${EPOCHREALTIME/[!0-9]/.}" \
+			'BEGIN { p = t - now; printf "%.3f\n", (p > 0 ? p : 0) }')
+		act2_letter_at=
+	else
+		clear_screen
+		cue_start act2-better
+	fi
+	fx big "$ACT2_TEXT" --font "$BIG_FONT" --pause "$pause" --letter "$ACT2_LETTER" --hold "$ACT2_HOLD" \
 		--plasma "$ACT2_PLASMA" --fade "$ACT2_FADE" --bobs "$ACT2_BOBS" --fps "$ACT2_FPS"
 	clear_screen
 	pause "$ACT_GAP"

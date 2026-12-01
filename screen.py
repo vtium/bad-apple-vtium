@@ -3,7 +3,10 @@ window size, colours, and the two painters every effect draws through.
 
 Each frame is one os.write(), so a frame never interleaves with another
 process writing to the same terminal (mpv, in act 7): the kernel holds the
-tty's write lock for the whole call. The painters keep the last frame and
+tty's write lock for the whole call. A pty holds less than 16 KiB, though,
+so the terminal reads a large frame in pieces and may draw between them;
+each frame is therefore a synchronized update (DEC private mode 2026),
+which a terminal without the mode ignores. The painters keep the last frame and
 send only the cells that changed, with a cursor move only where they skip,
 and SGR only where the colour changes.
 """
@@ -32,17 +35,31 @@ class AnyKey(Exception):
 
 # ---------------------------------------------------------------- terminal
 
+# A synchronized update's begin and end (DEC private mode 2026): the terminal
+# draws what comes between them as one frame.
+SYNC_BEGIN = f"{ESC}[?2026h"
+SYNC_END = f"{ESC}[?2026l"
+
+
 def out(s):
-    """Write s in one call: one frame, one write(). SIGWINCH is held off
-    while it writes, so a resize cannot cut the write short and let another
-    process's frame land inside this one; the loop is for what remains."""
-    b = s.encode()
+    """Write s in one call, as one synchronized update: one frame, one
+    write(). SIGWINCH is held off while it writes, so a resize cannot cut
+    the write short and let another process's frame land inside this one;
+    the loop is for what remains. Should the write stop part way (Ctrl-C),
+    the update is ended anyway, so the terminal does not wait for the rest
+    of a frame that never comes."""
+    b = (SYNC_BEGIN + s + SYNC_END).encode()
     held = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGWINCH})
     try:
         while b:
             n = os.write(1, b)
             b = b[n:]
     finally:
+        if b:
+            try:
+                os.write(1, SYNC_END.encode())
+            except OSError:
+                pass
         signal.pthread_sigmask(signal.SIG_SETMASK, held)
 
 

@@ -186,7 +186,9 @@ STYLE = {"outline": f"{ESC}[0;37m", "dots": f"{ESC}[0;97m", "caca": ""}
 def cmd_play(a):
     """Plays a cache centred on the screen, in a frame titled --box when
     given. Late frames are dropped, to keep time with the soundtrack. With
-    --broken the last frame then freezes, broken; --still draws only that."""
+    --end-at (seconds since the epoch) the last frame ends then, and the
+    first frames are dropped when the player starts late. With --broken the
+    last frame then freezes, broken; --still draws only that."""
     meta, frames = read_frames(a.frames)
     cols, rows = geom()[:2]
     w, h = meta["cols"], meta["rows"]
@@ -200,6 +202,8 @@ def cmd_play(a):
         return
     fps = meta["fps"]
     t0 = time.monotonic()
+    if a.end_at is not None:
+        t0 += a.end_at - time.time() - len(frames) / fps
     stats = Stats("play")
     prev = [None] * h
     for i, fr in enumerate(frames):

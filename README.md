@@ -79,8 +79,8 @@ The image acts size their pictures in pixels from the character cell size the te
 
 | Act | What plays | Needs |
 |---|---|---|
-| 1. stick figures | The video as crude ASCII line art: the silhouettes' outlines traced with `- \| / \` on a 27-row grid at 12 frames a second. Then a Braille pass, 2×4 dots in each cell, up to 52 rows tall at 24 frames a second. | ffmpeg, python3 |
-| 2. we can do better | Black, a dramatic pause, then "we can do better!" slammed in letter by letter in toilet's `mono12` block letters (▀ ▄ █) in rainbow colors. A half-block plasma fades in behind them, followed by shadebobs. | python3, toilet |
+| 1. stick figures | The video as crude ASCII line art: the silhouettes' outlines traced with `- \| / \` on a 27-row grid at 12 frames a second. Then a Braille pass, 2×4 dots in each cell, up to 52 rows tall at 24 frames a second. With the sound on and act 2 next, act 2's riser starts while the Braille video still plays, and the video halts on its last frame just before the riser ends on act 2's first letter. | ffmpeg, python3 |
+| 2. we can do better | A dramatic pause, on black or on act 1's halted frame, then "we can do better!" slammed in letter by letter in toilet's `mono12` block letters (▀ ▄ █) in rainbow colors. A half-block plasma fades in behind them, followed by shadebobs. | python3, toilet |
 | 3. aalib | "this has got to beat ascii line art... how about ... AALIB?" typed on black, then the video through libcaca's `img2txt` at 80×25. The show asks the terminal for a real 80×25 grid. Where the resize takes effect it plays full screen, and elsewhere in a double-lined 80×25 frame. Then the picture freezes, broken, and a resized terminal is put back to its size. | ffmpeg, img2txt, python3 |
 | 4. don't we have libsixel? | "wait a minute... don't we have ... LIBSIXEL?" typed over the frozen frame. | python3 |
 | 5. sixel | `mpv --vo=sixel` plays the video at half the screen's height, centered. Then the picture glitches: red channel only, shifted, with a band torn sideways. It halts on its last frame while the sound stutters like a skipping buffer. Without sixel, a panel of static reads "[no sixel: DA1 lacks attribute 4]". | ffmpeg, mpv, python3 |
@@ -129,7 +129,7 @@ Where the video's soundtrack does not play, the show plays music of its own. The
 
 | Cue | Plays | Length |
 |---|---|---|
-| `act2-better` | act 2: a riser through the pause, a rising blip and tom for each letter, and a slam on the "!". Then a 909 groove, bass and arpeggio under the plasma, a gliding saw lead over the shadebobs, and a last hit | 10 bars and a ring |
+| `act2-better` | act 2: a riser through the pause (after act 1, under the end of its Braille pass), a rising blip and tom for each letter, and a slam on the "!". Then a 909 groove, bass and arpeggio under the plasma, a gliding saw lead over the shadebobs, and a last hit | 10 bars and a ring |
 | `act3-aalib` | act 3's opening line: a soft square-wave arpeggio, a question after the "...", and a run up to a chime on AALIB and a build into the video | 4.5 bars, 7.8 s of typing |
 | `act4-minute` | act 4: a tape stop, a ticking clock and a sneaking bass, a question after each "...", and a B♭ chime on LIBSIXEL with a half-bar build into act 5 | 4.5 bars, 7.8 s of typing |
 | `act6-fire` | act 6's fire and CJK stream: rumble, crackle and an arpeggio that doubles its speed each bar, and data bleeps as the stream rises. A hit as the fire goes out, two driving bars under the full-screen stream, a stop as it clears, then a music box in G♭ major under the typing | 5 bars, then until the cats |
@@ -159,6 +159,7 @@ The cue sheet sets where each video act starts and stops. Every other timing is 
 |---|---|---|
 | `ACT1_START`, `ACT1_SECONDS`, `ACT1_DOTS_SECONDS`, `ACT3_START`, `ACT3_SECONDS`, `ACT5_START`, `ACT5_SECONDS`, `ACT7_START`, `ACT7_SECONDS` | from the cue sheet | where each video act starts in the video, and how long it plays |
 | `ACT1_FPS`, `ACT1_ROWS`, `ACT1_DOTS_FPS`, `ACT1_DOTS_ROWS` | 12, 27, 24, 52 | act 1's frame rates and grid heights |
+| `ACT1_HALT` | 0.5 | with the sound on and act 2 next, how long act 1's halted Braille frame holds, under the end of act 2's riser, before the first letter; act 2 draws its letters in that time |
 | `ACT2_PAUSE`, `ACT2_LETTER`, `ACT2_HOLD`, `ACT2_PLASMA`, `ACT2_FADE`, `ACT2_BOBS` | 2.065, 0.1087, 1.630, 6.957, 1.739, 5.217 | act 2's pause, letter speed, hold, plasma, fade-in and shadebobs |
 | `ACT3_RESIZE`, `RESIZE_WAIT` | auto, 1.5 | whether act 3 asks for a real 80×25 grid (`no` keeps the frame), and how long it waits for the terminal |
 | `ACT3_CPS`, `ACT3_DOTS`, `ACT3_HOLD`, `ACT4_CPS` | 14, 0.9, 1, 14 | the typing speed and pauses of acts 3 and 4 |
@@ -180,7 +181,7 @@ The cue sheet sets where each video act starts and stops. Every other timing is 
 
 ## The effects
 
-The effects draw with half blocks or Braille. A half block (▀ with a 24-bit foreground and background color) makes each cell two pixels. A Braille character makes each cell 2×4 dots in one color. The painters remember the last frame and send only the cells that changed. Each frame goes to the terminal in one `write()`. On a resize, the effect is rebuilt at the new size.
+The effects draw with half blocks or Braille. A half block (▀ with a 24-bit foreground and background color) makes each cell two pixels. A Braille character makes each cell 2×4 dots in one color. The painters remember the last frame and send only the cells that changed. Each frame goes to the terminal in one `write()`, as a synchronized update (DEC private mode 2026), so a terminal that has the mode draws a large frame whole even though it reads it in pieces: a pty holds less than 16 KiB. A terminal without the mode ignores it. On a resize, the effect is rebuilt at the new size.
 
 | `--fx` | Where it plays | Drawn with |
 |---|---|---|
