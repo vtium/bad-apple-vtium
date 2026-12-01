@@ -425,8 +425,10 @@ clear_screen() { printf '%s[0m%s[2J%s[H' "$E" "$E" "$E"; }
 # The modes a player may leave on: mpv's video outputs turn on mouse
 # tracking (CSI ?1003 h) and turn it off only when they exit cleanly, so a
 # player that is killed leaves the terminal reporting every mouse movement.
-# Every report mode and encoding, focus events and bracketed paste go off.
-MODES_OFF="$E[?1000l$E[?1002l$E[?1003l$E[?1005l$E[?1006l$E[?1015l$E[?1004l$E[?2004l"
+# Every report mode and encoding, focus events and bracketed paste go off,
+# and so does a synchronized update (mode 2026) that a frame stopped part
+# way through left begun.
+MODES_OFF="$E[?1000l$E[?1002l$E[?1003l$E[?1005l$E[?1006l$E[?1015l$E[?1004l$E[?2004l$E[?2026l"
 
 bg_pids=()
 audio_pid=

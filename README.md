@@ -180,7 +180,7 @@ The cue sheet sets where each video act starts and stops. Every other timing is 
 
 ## The effects
 
-The effects draw with half blocks or Braille. A half block (▀ with a 24-bit foreground and background color) makes each cell two pixels. A Braille character makes each cell 2×4 dots in one color. The painters remember the last frame and send only the cells that changed. Each frame goes to the terminal in one `write()`. On a resize, the effect is rebuilt at the new size.
+The effects draw with half blocks or Braille. A half block (▀ with a 24-bit foreground and background color) makes each cell two pixels. A Braille character makes each cell 2×4 dots in one color. The painters remember the last frame and send only the cells that changed. Each frame goes to the terminal in one `write()`, as a synchronized update (DEC private mode 2026), so a terminal that has the mode draws a large frame whole even though it reads it in pieces: a pty holds less than 16 KiB. A terminal without the mode ignores it. On a resize, the effect is rebuilt at the new size.
 
 | `--fx` | Where it plays | Drawn with |
 |---|---|---|

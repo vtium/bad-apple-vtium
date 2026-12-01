@@ -44,6 +44,13 @@ ACTS = [
 failures = []
 
 
+def unsynced(got):
+    """What a player wrote, without the end of its last synchronized update
+    (screen.out wraps each write in DEC mode 2026), so a check can read the
+    last command it sent."""
+    return got.rstrip().removesuffix(b"\x1b[?2026l")
+
+
 def check(name, ok, detail=""):
     print(("ok    " if ok else "FAIL  ") + name)
     if not ok:
@@ -293,6 +300,17 @@ def main():
     dots.line(0, 0, 3, 3, w)
     check("Braille dots: a diagonal sets one dot per row, two cells",
           [chr(0x2800 + c) for c in dots.code] == ["⠑", "⢄"], repr(dots.code))
+    # A pty holds less than 16 KiB, so a large frame reaches the terminal in
+    # pieces; each frame is a synchronized update (DEC mode 2026), so the
+    # terminal draws it whole. A frame of 100 KB, larger than any pty holds.
+    frame = "".join(screen.cup(1 + n % 50, 1) + "▀" * 200 for n in range(170))
+    p = subprocess.run([sys.executable, "-B", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import screen; "
+                        "screen.out(sys.argv[2]); screen.out('x')", root, frame],
+                       capture_output=True, timeout=30)
+    bsu, esu = b"\x1b[?2026h", b"\x1b[?2026l"
+    want = bsu + frame.encode() + esu + bsu + b"x" + esu
+    check("out() writes each frame as one synchronized update, begun and ended once",
+          p.returncode == 0 and p.stdout == want, repr(p.stdout[:40]) + " ... " + repr(p.stdout[-40:]) + p.stderr.decode())
     s = frames.caca_sgr("\x1b[0;37;5;47;107mX\x1b[0;36;5;40;100m.\x1b[0m")
     check("img2txt's blink is dropped and its colours folded to greys",
           s == "\x1b[0;37;47;107mX\x1b[0;37;40;100m.\x1b[0m", repr(s))
@@ -885,7 +903,7 @@ def kitty_checks(root):
                 os.unlink("/dev/shm/" + n)
             check(f"{sig.name} ends fx.py kitty through its cleanup: images deleted, no shared memory left",
                   os.waitstatus_to_exitcode(st) == 128 + sig and not left
-                  and got.rstrip().endswith(b"a=d,d=I,i=7502,q=2;\x1b\\"),
+                  and unsynced(got).endswith(b"a=d,d=I,i=7502,q=2;\x1b\\"),
                   f"status {st}, {len(left)} objects left, {got[-80:]!r}")
 
         # q while the terminal is behind: read slowly, the player never
@@ -960,14 +978,14 @@ def kitty_checks(root):
         gone = re.findall(rb"a=d,d=i,i=(\d+),p=(\d+)", got)
         check("fx.py shades --kitty sends its seven images, deletes each placement past the edge once, and every image at the end",
               os.waitstatus_to_exitcode(st) == 0 and sent == shades_ids and gone and len(gone) == len(set(gone))
-              and got.rstrip().endswith(last) and not parts(cache),
+              and unsynced(got).endswith(last) and not parts(cache),
               f"status {st}, sent {sent}, {len(gone)} deletes of {len(set(gone))} placements, {got[-60:]!r}")
 
         # SIGTERM and SIGHUP: the interlude stops through its cleanup.
         for sig in (signal.SIGTERM, signal.SIGHUP):
             st, got = fx_shades("--bpm", "60", "--cache", cache, kill=sig)
             check(f"{sig.name} ends fx.py shades --kitty through its cleanup: images deleted",
-                  os.waitstatus_to_exitcode(st) == 128 + sig and got.rstrip().endswith(last),
+                  os.waitstatus_to_exitcode(st) == 128 + sig and unsynced(got).endswith(last),
                   f"status {st}, {got[-200:]!r}")
 
         # A failed render, and a cache that cannot be made: the interlude
